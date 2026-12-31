@@ -507,7 +507,15 @@ fn path_segments(path: &[(i32, i32)]) -> Vec<(char, i32, i32, i32)> {
 }
 
 fn path_segments_count(path: &[(i32, i32)]) -> i64 {
-    path_segments(path).iter().filter(|s| s.0 != 'x').count() as i64
+    let mut n = 0i64;
+    for i in 0..path.len().saturating_sub(1) {
+        let a = path[i];
+        let b = path[i + 1];
+        if a.0 == b.0 || a.1 == b.1 {
+            n += 1;
+        }
+    }
+    n
 }
 
 fn path_spacing_penalty_from_segments(
@@ -694,8 +702,9 @@ fn port_variants(base_pt: (i32, i32), candidates: &[(i32, i32)], limit: usize) -
 
 fn unique_ports(candidates: &[(i32, i32)]) -> Vec<(i32, i32)> {
     let mut out = Vec::with_capacity(candidates.len());
+    let mut seen: HashSet<(i32, i32)> = HashSet::with_capacity(candidates.len());
     for p in candidates {
-        if !out.contains(p) {
+        if seen.insert(*p) {
             out.push(*p);
         }
     }
@@ -1209,28 +1218,42 @@ fn choose_port_role(
     prefer_point: Option<(i32, i32)>,
 ) -> (i32, i32) {
     let (own_used, other_used) = if role == "in" {
-        let own = used_in.entry(node_id.to_string()).or_default().clone();
-        let other = used_out.entry(node_id.to_string()).or_default().clone();
-        (own, other)
+        (used_in.get(node_id), used_out.get(node_id))
     } else {
-        let own = used_out.entry(node_id.to_string()).or_default().clone();
-        let other = used_in.entry(node_id.to_string()).or_default().clone();
-        (own, other)
+        (used_out.get(node_id), used_in.get(node_id))
     };
 
-    let mut avail: Vec<(i32, i32)> = candidates
+    let pick_best = |cands: &[(i32, i32)]| -> (i32, i32) {
+        if let Some((px, py)) = prefer_point {
+            let mut best = cands[0];
+            let mut best_key = (
+                (best.0 - px).abs() + (best.1 - py).abs(),
+                (best.0 - px).abs(),
+            );
+            for &q in cands.iter().skip(1) {
+                let k = ((q.0 - px).abs() + (q.1 - py).abs(), (q.0 - px).abs());
+                if k < best_key {
+                    best = q;
+                    best_key = k;
+                }
+            }
+            best
+        } else {
+            cands[0]
+        }
+    };
+
+    let avail: Vec<(i32, i32)> = candidates
         .iter()
         .copied()
-        .filter(|p| !own_used.contains(p) && !other_used.contains(p))
+        .filter(|p| {
+            !own_used.map(|s| s.contains(p)).unwrap_or(false)
+                && !other_used.map(|s| s.contains(p)).unwrap_or(false)
+        })
         .collect();
 
     if !avail.is_empty() {
-        let p = if let Some((px, py)) = prefer_point {
-            avail.sort_by_key(|q| ((q.0 - px).abs() + (q.1 - py).abs(), (q.0 - px).abs()));
-            avail[0]
-        } else {
-            avail[0]
-        };
+        let p = pick_best(&avail);
         if role == "in" {
             used_in.entry(node_id.to_string()).or_default().insert(p);
         } else {
@@ -1239,18 +1262,13 @@ fn choose_port_role(
         return p;
     }
 
-    let mut avail2: Vec<(i32, i32)> = candidates
+    let avail2: Vec<(i32, i32)> = candidates
         .iter()
         .copied()
-        .filter(|p| !other_used.contains(p))
+        .filter(|p| !other_used.map(|s| s.contains(p)).unwrap_or(false))
         .collect();
     if !avail2.is_empty() {
-        let p = if let Some((px, py)) = prefer_point {
-            avail2.sort_by_key(|q| ((q.0 - px).abs() + (q.1 - py).abs(), (q.0 - px).abs()));
-            avail2[0]
-        } else {
-            avail2[0]
-        };
+        let p = pick_best(&avail2);
         if role == "in" {
             used_in.entry(node_id.to_string()).or_default().insert(p);
         } else {
@@ -2426,6 +2444,7 @@ fn run_native(cli: &Cli) -> Result<()> {
 
     let mut used_in_ports: HashMap<String, HashSet<(i32, i32)>> = HashMap::new();
     let mut used_out_ports: HashMap<String, HashSet<(i32, i32)>> = HashMap::new();
+    let debug_ports = std::env::var_os("CODEFLOW_DEBUG_PORTS").is_some();
     let mut left_source_lane: HashMap<String, i32> = HashMap::new();
     let mut right_source_lane: HashMap<String, i32> = HashMap::new();
     let outer_step = 130;
@@ -2566,7 +2585,7 @@ fn run_native(cli: &Cli) -> Result<()> {
         // Keep deduped order from candidate generation (side preference encoded there).
         let src_var = unique_ports(&src_candidates);
         let dst_var = unique_ports(&dst_candidates);
-        if std::env::var("CODEFLOW_DEBUG_PORTS").is_ok() {
+        if debug_ports {
             eprintln!(
                 "[ports] {} -> {} label={:?} src_side={} src_pt={:?} dst_side={} dst_pt={:?}",
                 e.from, e.to, e.label, src_side, src_pt, dst_side, dst_pt
@@ -2609,8 +2628,8 @@ fn run_native(cli: &Cli) -> Result<()> {
         let mut best_key: (i64, i64, i64) = (i64::MAX, i64::MAX, i64::MAX);
         let mut best_meta: Option<((i32, i32), (i32, i32), String, String)> = None;
 
-        for sp in m.src_port_variants.clone() {
-            for tp in m.dst_port_variants.clone() {
+        for &sp in &m.src_port_variants {
+            for &tp in &m.dst_port_variants {
                 let ss = port_side_from_point(rect[&e.from], sp).to_string();
                 let ds = port_side_from_point(rect[&e.to], tp).to_string();
                 let cand = route_edge_smart(
@@ -2631,12 +2650,10 @@ fn run_native(cli: &Cli) -> Result<()> {
                     m.bounds,
                 );
                 let (plen, bends) = path_len_and_bends(&cand);
-                let segs = path_segments_count(&cand);
+                let cand_segments = path_segments(&cand);
+                let segs = cand_segments.iter().filter(|s| s.0 != 'x').count() as i64;
                 let secondary = bends as i64 * 120
-                    + path_spacing_penalty_from_segments(
-                        &path_segments(&cand),
-                        &existing_seg_lists,
-                    );
+                    + path_spacing_penalty_from_segments(&cand_segments, &existing_seg_lists);
                 let key = (segs, plen as i64, secondary);
                 if best.is_none() || key < best_key {
                     best = Some(cand);
@@ -2650,7 +2667,7 @@ fn run_native(cli: &Cli) -> Result<()> {
             m.tx_override = tp;
             m.src_side = ss;
             m.dst_side = ds;
-            if std::env::var("CODEFLOW_DEBUG_PORTS").is_ok() {
+            if debug_ports {
                 eprintln!(
                     "[ports-final] {} -> {} label={:?} src_side={} src_pt={:?} dst_side={} dst_pt={:?}",
                     e.from, e.to, e.label, m.src_side, m.sx_override, m.dst_side, m.tx_override
