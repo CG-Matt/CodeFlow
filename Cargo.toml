@@ -28,6 +28,10 @@ path = "src/bin/extract_octave_flow_graph.rs"
 name = "codeflow-extract-rust"
 path = "src/bin/extract_rust_flow_graph.rs"
 
+[[bin]]
+name = "codeflow-extract-cpp"
+path = "src/bin/extract_cpp_flow_graph.rs"
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

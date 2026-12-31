@@ -6,6 +6,7 @@ use serde_json::Value;
 
 mod source_parsers;
 
+use source_parsers::cpp::CppSourceParser;
 use source_parsers::octave::OctaveSourceParser;
 use source_parsers::python::PythonSourceParser;
 use source_parsers::rust::RustSourceParser;
@@ -16,6 +17,7 @@ enum LanguageArg {
     Python,
     Octave,
     Rust,
+    Cpp,
 }
 
 #[derive(Parser, Debug)]
@@ -59,6 +61,7 @@ fn main() -> Result<()> {
         LanguageArg::Python => LanguageKind::Python,
         LanguageArg::Octave => LanguageKind::OctaveMatlab,
         LanguageArg::Rust => LanguageKind::Rust,
+        LanguageArg::Cpp => LanguageKind::Cpp,
     };
 
     let req = ParseRequest {
@@ -84,6 +87,11 @@ fn main() -> Result<()> {
             let parser = RustSourceParser;
             parser.parse_to_graph_json(&req)?;
             println!("Language: rust");
+        }
+        LanguageKind::Cpp => {
+            let parser = CppSourceParser;
+            parser.parse_to_graph_json(&req)?;
+            println!("Language: cpp");
         }
     }
 

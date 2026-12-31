@@ -3,6 +3,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
+pub mod cpp;
 pub mod octave;
 pub mod python;
 pub mod rust;
@@ -12,6 +13,7 @@ pub enum LanguageKind {
     Python,
     OctaveMatlab,
     Rust,
+    Cpp,
 }
 
 #[derive(Debug, Clone)]

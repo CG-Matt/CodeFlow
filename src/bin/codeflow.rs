@@ -9,6 +9,7 @@ enum LanguageArg {
     Python,
     Octave,
     Rust,
+    Cpp,
 }
 
 #[derive(Parser, Debug)]
@@ -220,6 +221,7 @@ fn run_extract(a: ExtractArgs) -> Result<()> {
             LanguageArg::Python => "python",
             LanguageArg::Octave => "octave",
             LanguageArg::Rust => "rust",
+            LanguageArg::Cpp => "cpp",
         }
         .to_string(),
     );

@@ -10,6 +10,7 @@ Supported parser backends:
 - Python (`--lang python`)
 - Octave/MATLAB-like syntax (`--lang octave`)
 - Rust (`--lang rust`)
+- C++ (`--lang cpp`)
 
 ## Highlights
 
@@ -55,11 +56,11 @@ cargo run --release --bin codeflow -- extract --help
 ```
 
 Core options:
-- `--lang python|octave|rust`
+- `--lang python|octave|rust|cpp`
 - `<INPUT_FILE>`
 - `-o, --output <PATH>` (default: input path with `.graph` extension)
-- `--function <NAME>` (Python/Rust backends; default is module-level extraction)
-- `--no-compact`, `--compact-max-stmts <N>` (Python backend controls)
+- `--function <NAME>` (Python/Rust/C++ backends; default is module-level extraction)
+- `--no-compact`, `--compact-max-stmts <N>` (Python/Rust/C++ backends)
 
 ### `render`
 
