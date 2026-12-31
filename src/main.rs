@@ -506,18 +506,6 @@ fn path_segments(path: &[(i32, i32)]) -> Vec<(char, i32, i32, i32)> {
     out
 }
 
-fn path_segments_count(path: &[(i32, i32)]) -> i64 {
-    let mut n = 0i64;
-    for i in 0..path.len().saturating_sub(1) {
-        let a = path[i];
-        let b = path[i + 1];
-        if a.0 == b.0 || a.1 == b.1 {
-            n += 1;
-        }
-    }
-    n
-}
-
 fn path_spacing_penalty_from_segments(
     path_segs: &[(char, i32, i32, i32)],
     existing_seg_lists: &[Vec<(char, i32, i32, i32)>],
