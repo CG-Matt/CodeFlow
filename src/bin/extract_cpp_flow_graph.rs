@@ -50,6 +50,9 @@ enum AstNode {
         line_start: usize,
         line_end: usize,
     },
+    Return {
+        line: usize,
+    },
     Function {
         header: String,
         line_start: usize,
@@ -230,6 +233,13 @@ fn tokenize(src: &str) -> Vec<Tok> {
                 if ch == ')' {
                     paren_depth -= 1;
                     cur.push(ch);
+                    if paren_depth == 0 && is_parenthesized_control(&cur) {
+                        out.push(Tok {
+                            kind: TokKind::Code(cur.trim().to_string()),
+                            line: ln,
+                        });
+                        cur.clear();
+                    }
                     i += 1;
                     continue;
                 }
@@ -290,6 +300,15 @@ fn tokenize(src: &str) -> Vec<Tok> {
         }
     }
     out
+}
+
+fn is_parenthesized_control(code: &str) -> bool {
+    let code = code.trim_start();
+    let code = code.strip_prefix("else ").map_or(code, str::trim_start);
+    ["if", "for", "while", "switch"].iter().any(|keyword| {
+        code.strip_prefix(keyword)
+            .is_some_and(|rest| rest.trim_start().starts_with('('))
+    })
 }
 
 fn is_control_head(s: &str) -> bool {
@@ -361,9 +380,6 @@ fn extract_function_slice(src: &str, fn_name: &str) -> Result<String> {
 
 fn summarize_stmt(code: &str) -> String {
     let s = code.trim();
-    if s.starts_with("return") {
-        return "Return".to_string();
-    }
     if s == "break" {
         return "break".to_string();
     }
@@ -394,6 +410,21 @@ fn summarize_stmt(code: &str) -> String {
     }
 
     format!("Expr: {}", s.chars().take(120).collect::<String>())
+}
+
+fn parse_process(code: &str, line: usize) -> AstNode {
+    let is_return = code
+        .strip_prefix("return")
+        .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_alphanumeric() || ch == '_'));
+    if is_return {
+        return AstNode::Return { line };
+    }
+
+    AstNode::Process {
+        text: summarize_stmt(code),
+        line_start: line,
+        line_end: line,
+    }
 }
 
 fn parse_switch(tok: &Tok, toks: &[Tok], i: &mut usize) -> AstNode {
@@ -500,11 +531,7 @@ fn parse_switch(tok: &Tok, toks: &[Tok], i: &mut usize) -> AstNode {
                     continue;
                 }
 
-                current_body.push(AstNode::Process {
-                    text: summarize_stmt(t),
-                    line_start: tok_cur.line,
-                    line_end: tok_cur.line,
-                });
+                current_body.push(parse_process(t, tok_cur.line));
                 *i += 1;
             }
             TokKind::LBrace => {
@@ -580,11 +607,7 @@ fn parse_single_statement(toks: &[Tok], i: &mut usize) -> Vec<AstNode> {
                     i,
                 )];
             }
-            vec![AstNode::Process {
-                text: summarize_stmt(&c),
-                line_start: line,
-                line_end: line,
-            }]
+            vec![parse_process(&c, line)]
         }
     }
 }
@@ -810,11 +833,7 @@ fn parse_block(toks: &[Tok], i: &mut usize, stop_on_rbrace: bool) -> Vec<AstNode
                     continue;
                 }
 
-                out.push(AstNode::Process {
-                    text: summarize_stmt(c),
-                    line_start: tok.line,
-                    line_end: tok.line,
-                });
+                out.push(parse_process(c, tok.line));
             }
         }
     }
@@ -862,6 +881,10 @@ fn compact_ast(stmts: Vec<AstNode>, max_group: usize) -> Vec<AstNode> {
                 line_end,
             } => {
                 pending.push((text, line_start, line_end));
+            }
+            AstNode::Return { .. } => {
+                flush_pending(&mut out, &mut pending);
+                out.push(st);
             }
             AstNode::Function {
                 header,
@@ -963,9 +986,13 @@ fn walk_block(
     stmts: &[AstNode],
     incoming: Vec<Exit>,
     lane: i32,
+    returns: &mut Vec<Exit>,
 ) -> Vec<Exit> {
     let mut cur = incoming;
     for st in stmts {
+        if cur.is_empty() {
+            break;
+        }
         match st {
             AstNode::Process {
                 text,
@@ -986,6 +1013,23 @@ fn walk_block(
                     node_id: nid,
                     label: None,
                 }];
+            }
+            AstNode::Return { line } => {
+                let nid = add_node(
+                    nodes,
+                    next_id,
+                    "process",
+                    "Return".to_string(),
+                    Some(*line),
+                    Some(*line),
+                    lane,
+                );
+                connect(edges, &cur, &nid, None);
+                returns.push(Exit {
+                    node_id: nid,
+                    label: None,
+                });
+                cur.clear();
             }
             AstNode::Function {
                 header,
@@ -1009,6 +1053,7 @@ fn walk_block(
                         label: None,
                     }];
                 } else {
+                    let mut function_returns = Vec::new();
                     cur = walk_block(
                         nodes,
                         edges,
@@ -1019,7 +1064,9 @@ fn walk_block(
                             label: Some("enter".to_string()),
                         }],
                         lane + 1,
+                        &mut function_returns,
                     );
+                    cur.extend(function_returns);
                 }
             }
             AstNode::Loop {
@@ -1055,6 +1102,7 @@ fn walk_block(
                             label: Some("enter".to_string()),
                         }],
                         lane,
+                        returns,
                     )
                 };
                 for ex in body_out {
@@ -1111,6 +1159,7 @@ fn walk_block(
                                 label: Some(lbl.clone()),
                             }],
                             blane,
+                            returns,
                         ));
                     }
                 }
@@ -1132,6 +1181,7 @@ fn walk_block(
                                 label: Some("else".to_string()),
                             }],
                             lane + 1,
+                            returns,
                         ));
                     }
                 } else if branches.len() == 1 {
@@ -1254,7 +1304,8 @@ fn main() -> Result<()> {
         Some(1),
         0,
     );
-    let exits = walk_block(
+    let mut returns = Vec::new();
+    let mut exits = walk_block(
         &mut nodes,
         &mut edges,
         &mut next_id,
@@ -1264,7 +1315,9 @@ fn main() -> Result<()> {
             label: None,
         }],
         0,
+        &mut returns,
     );
+    exits.extend(returns);
     let end = add_node(
         &mut nodes,
         &mut next_id,
@@ -1301,4 +1354,68 @@ fn main() -> Result<()> {
         payload.node_count, payload.edge_count
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_returns_skip_later_statements_and_loop_back_edges() {
+        let source = "
+int classify(int value) {
+    while (value > 0) {
+        if (value == 1) return 1;
+        value -= 1;
+    }
+    return 0;
+    value += 2;
+}";
+
+        for compact in [false, true] {
+            let tokens = tokenize(source);
+            let mut cursor = 0;
+            let mut ast = parse_block(&tokens, &mut cursor, false);
+            if compact {
+                ast = compact_ast(ast, 5);
+            }
+
+            let mut nodes = Vec::new();
+            let mut edges = Vec::new();
+            let mut next_id = 1;
+            let mut returns = Vec::new();
+            let exits = walk_block(
+                &mut nodes,
+                &mut edges,
+                &mut next_id,
+                &ast,
+                vec![Exit {
+                    node_id: "start".to_string(),
+                    label: None,
+                }],
+                0,
+                &mut returns,
+            );
+            connect(&mut edges, &exits, "end", None);
+
+            let return_nodes: Vec<_> = nodes.iter().filter(|node| node.text == "Return").collect();
+            assert_eq!(return_nodes.len(), 2);
+            for node in return_nodes {
+                let successors: Vec<_> = edges
+                    .iter()
+                    .filter(|edge| edge.from == node.id)
+                    .map(|edge| edge.to.as_str())
+                    .collect();
+                assert_eq!(successors, ["end"]);
+            }
+            let updates: Vec<_> = nodes
+                .iter()
+                .filter(|node| node.text == "Update: value")
+                .collect();
+            assert_eq!(updates.len(), 1);
+            assert!(edges.iter().any(|edge| {
+                edge.from == updates[0].id && edge.label.as_deref() == Some("next")
+            }));
+        }
+    }
 }
